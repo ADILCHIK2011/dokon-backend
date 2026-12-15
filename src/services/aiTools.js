@@ -4,6 +4,7 @@ const Shift = require('../models/Shift');
 const User = require('../models/User');
 const Expense = require('../models/Expense');
 const CashDebt = require('../models/CashDebt');
+const Debtor = require('../models/Debtor');
 const { buildNameSearchFilter } = require('../utils/nameSearch');
 const { revenueTotals, shiftRevenueMap } = require('../utils/revenue');
 
@@ -106,6 +107,19 @@ const TOOLS = [
           compareTo: { type: ['string', 'null'], description: "Solishtiriladigan davr tugashi, bo'lmasa null" },
         },
         required: ['from', 'to', 'compareFrom', 'compareTo'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'get_debtors_summary',
+      description:
+        "Nasiya (tovarni qarzga olgan) mijozlar haqida: jami qarzdorlar soni, umumiy joriy qarz qoldig'i, hozir ENG KO'P QARZI bor mijozlar, va TARIXAN ENG KO'P NASIYAGA SAVDO QILINGAN (jami qancha summaga qarzga tovar olgan, hozirgi qoldig'idan qat'iy nazar) mijozlar ro'yxati.",
+      parameters: {
+        type: 'object',
+        properties: { limit: { type: ['integer', 'null'], description: "Nechta mijoz qaytarilsin, bo'lmasa null (standart 10)" } },
+        required: ['limit'],
       },
     },
   },
@@ -294,6 +308,36 @@ async function executeTool(name, args, marketId) {
         // a high count here means the real profit is lower than reported.
         productsWithoutCostPrice,
       };
+    }
+
+    case 'get_debtors_summary': {
+      const limit = Math.min(Number(args.limit) || 10, 50);
+      const debtors = await Debtor.find({ market: marketId, active: true }).sort({ balance: -1 });
+      const totalOutstandingBalance = debtors.reduce((sum, d) => sum + d.balance, 0);
+      const topByCurrentBalance = debtors.slice(0, limit).map((d) => ({ name: d.name, balance: d.balance }));
+
+      // Tallies how much was ever credited to each debtor (the nasiya slice
+      // of 'mixed' sales, or the full total of pure 'nasiya' sales) —
+      // independent of balance, since a fully-repaid top customer should
+      // still show up here even though topByCurrentBalance excludes them.
+      const sales = await Sale.find({ market: marketId, status: 'completed', debtor: { $ne: null } }).select(
+        'debtor total paymentMethod paymentBreakdown'
+      );
+      const creditedByDebtor = new Map();
+      for (const s of sales) {
+        const amount =
+          s.paymentMethod === 'mixed' ? s.paymentBreakdown?.find((b) => b.method === 'nasiya')?.amount || 0 : s.total;
+        if (!amount) continue;
+        const key = s.debtor.toString();
+        creditedByDebtor.set(key, (creditedByDebtor.get(key) || 0) + amount);
+      }
+      const nameById = new Map(debtors.map((d) => [d._id.toString(), d.name]));
+      const topByTotalNasiyaPurchases = [...creditedByDebtor.entries()]
+        .map(([id, total]) => ({ name: nameById.get(id) || "Noma'lum (o'chirilgan mijoz)", totalCredited: total }))
+        .sort((a, b) => b.totalCredited - a.totalCredited)
+        .slice(0, limit);
+
+      return { debtorsCount: debtors.length, totalOutstandingBalance, topByCurrentBalance, topByTotalNasiyaPurchases };
     }
 
     case 'get_expenses_summary': {
