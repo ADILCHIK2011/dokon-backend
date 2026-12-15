@@ -50,6 +50,13 @@ const saleSchema = new mongoose.Schema({
   // 'mixed' with a 'nasiya' slice in paymentBreakdown (credited just that
   // slice) — see sales.controller.js's complete().
   debtor: { type: mongoose.Schema.Types.ObjectId, ref: 'Debtor' },
+  // Free-text customer tag, independent of `debtor` above — lets a cashier
+  // note who bought a cash/card/online sale without that person being a
+  // registered nasiya debtor. For a nasiya/mixed-nasiya sale, sales.
+  // controller.js's complete() defaults this to the chosen debtor's name
+  // instead, so Savdolar tarixi/export always has one consistent field to
+  // read regardless of payment method.
+  customerName: { type: String, trim: true },
   createdAt: { type: Date, default: Date.now },
   completedAt: { type: Date },
   // Set when a cashier cancels an open ticket. Cancelling is a soft-delete

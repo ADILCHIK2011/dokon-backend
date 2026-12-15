@@ -192,7 +192,7 @@ async function updateItems(req, res) {
 }
 
 async function complete(req, res) {
-  const { paymentMethod, debtorId, breakdown } = req.body || {};
+  const { paymentMethod, debtorId, breakdown, customerName } = req.body || {};
   if (!PAYMENT_METHODS.includes(paymentMethod)) {
     return res.status(400).json({ message: "To'lov turini tanlang" });
   }
@@ -290,6 +290,14 @@ async function complete(req, res) {
   sale.paymentMethod = paymentMethod;
   if (debtor) sale.debtor = debtor._id;
   if (paymentBreakdown) sale.paymentBreakdown = paymentBreakdown;
+  // A typed name always wins; a nasiya sale with none falls back to the
+  // debtor's own name, so this field is reliably populated either way.
+  const trimmedCustomerName = typeof customerName === 'string' ? customerName.trim() : '';
+  if (trimmedCustomerName) {
+    sale.customerName = trimmedCustomerName;
+  } else if (debtor) {
+    sale.customerName = debtor.name;
+  }
   if (!(await saveWithConflictHandling(res, sale))) return;
   if (debtor) {
     // Plain 'nasiya' credits the whole sale; 'mixed' credits only its
