@@ -13,6 +13,8 @@ const aiRoutes = require('./routes/ai.routes');
 const telegramRoutes = require('./routes/telegram.routes');
 const shiftsRoutes = require('./routes/shifts.routes');
 const debtorsRoutes = require('./routes/debtors.routes');
+const expensesRoutes = require('./routes/expenses.routes');
+const cashDebtsRoutes = require('./routes/cashDebts.routes');
 
 const app = express();
 
@@ -62,6 +64,8 @@ app.use('/api/ai', aiRoutes);
 app.use('/api/telegram', telegramRoutes);
 app.use('/api/shifts', shiftsRoutes);
 app.use('/api/debtors', debtorsRoutes);
+app.use('/api/expenses', expensesRoutes);
+app.use('/api/cash-debts', cashDebtsRoutes);
 
 app.use((req, res) => {
   res.status(404).json({ message: 'Sahifa topilmadi' });

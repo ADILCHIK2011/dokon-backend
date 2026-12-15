@@ -2,6 +2,8 @@ const Product = require('../models/Product');
 const Sale = require('../models/Sale');
 const Shift = require('../models/Shift');
 const User = require('../models/User');
+const Expense = require('../models/Expense');
+const CashDebt = require('../models/CashDebt');
 const { buildNameSearchFilter } = require('../utils/nameSearch');
 const { revenueTotals, shiftRevenueMap } = require('../utils/revenue');
 
@@ -105,6 +107,31 @@ const TOOLS = [
         },
         required: ['from', 'to', 'compareFrom', 'compareTo'],
       },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'get_expenses_summary',
+      description:
+        "Berilgan sana oralig'idagi xarajatlar (ijara, kommunal, ish haqi va h.k.) hisoboti: jami summa va kategoriyalar bo'yicha taqsimot. Bu savdo/mahsulot tannarxiga aloqasi yo'q, alohida yuritiladigan xarajatlar ro'yxati. Sana ko'rsatilmasa (null bo'lsa), oxirgi 30 kun olinadi.",
+      parameters: {
+        type: 'object',
+        properties: {
+          from: { type: ['string', 'null'], description: "Boshlanish sanasi (YYYY-MM-DD), bo'lmasa null" },
+          to: { type: ['string', 'null'], description: "Tugash sanasi (YYYY-MM-DD), bo'lmasa null" },
+        },
+        required: ['from', 'to'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'get_cash_debts_summary',
+      description:
+        "Pul ko'rinishidagi qarzdorliklar hisoboti (mahsulot nasiyasidan ALOHIDA): do'kon kimgadir pul qarz bergan ('lent') yoki kimdandir pul qarz olgan ('borrowed') holatlar bo'yicha jami qoldiq va eng katta qarzdorlar/qarzlar ro'yxati.",
+      parameters: { type: 'object', properties: {}, required: [] },
     },
   },
   {
@@ -266,6 +293,32 @@ async function executeTool(name, args, marketId) {
         // Products that have no costPrice set are excluded from totalCost —
         // a high count here means the real profit is lower than reported.
         productsWithoutCostPrice,
+      };
+    }
+
+    case 'get_expenses_summary': {
+      const match = { market: marketId, spentAt: dateRangeMatch(args) };
+      const rows = await Expense.aggregate([
+        { $match: match },
+        { $group: { _id: '$category', total: { $sum: '$amount' }, count: { $sum: 1 } } },
+        { $sort: { total: -1 } },
+      ]);
+      const totalAmount = rows.reduce((sum, r) => sum + r.total, 0);
+      return {
+        totalAmount,
+        byCategory: rows.map((r) => ({ category: r._id, total: r.total, count: r.count })),
+      };
+    }
+
+    case 'get_cash_debts_summary': {
+      const debts = await CashDebt.find({ market: marketId, active: true }).sort({ balance: -1 });
+      const lent = debts.filter((d) => d.direction === 'lent');
+      const borrowed = debts.filter((d) => d.direction === 'borrowed');
+      return {
+        totalLent: lent.reduce((sum, d) => sum + d.balance, 0),
+        totalBorrowed: borrowed.reduce((sum, d) => sum + d.balance, 0),
+        lent: lent.slice(0, 20).map((d) => ({ personName: d.personName, balance: d.balance })),
+        borrowed: borrowed.slice(0, 20).map((d) => ({ personName: d.personName, balance: d.balance })),
       };
     }
 
