@@ -113,6 +113,51 @@ const TOOLS = [
   {
     type: 'function',
     function: {
+      name: 'get_payment_breakdown',
+      description:
+        "Berilgan sana oralig'ida savdolar qaysi to'lov turlari (naqd, karta, onlayn, nasiya) orqali to'langanini taqsimot ko'rinishida beradi. Sana ko'rsatilmasa (null bo'lsa), oxirgi 30 kun olinadi.",
+      parameters: {
+        type: 'object',
+        properties: {
+          from: { type: ['string', 'null'], description: "Boshlanish sanasi (YYYY-MM-DD), bo'lmasa null" },
+          to: { type: ['string', 'null'], description: "Tugash sanasi (YYYY-MM-DD), bo'lmasa null" },
+        },
+        required: ['from', 'to'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'get_returns_summary',
+      description:
+        "Berilgan sana oralig'ida mijozlarga qaytarilgan (vozvrat qilingan) mahsulotlar/savdolar hisoboti: nechta savdoda qaytarish bo'lgan va jami qancha summa qaytarilgan. Sana ko'rsatilmasa (null bo'lsa), oxirgi 30 kun olinadi.",
+      parameters: {
+        type: 'object',
+        properties: {
+          from: { type: ['string', 'null'], description: "Boshlanish sanasi (YYYY-MM-DD), bo'lmasa null" },
+          to: { type: ['string', 'null'], description: "Tugash sanasi (YYYY-MM-DD), bo'lmasa null" },
+        },
+        required: ['from', 'to'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'get_low_margin_products',
+      description:
+        "Hozir katalogda turgan, lekin sotuv narxi TANNARXIGA TENG YOKI UNDAN PAST (zarar yoki foydasiz sotilayotgan) mahsulotlar ro'yxati — narx xatolarini topish uchun. Faqat tannarxi kiritilgan mahsulotlar tekshiriladi.",
+      parameters: {
+        type: 'object',
+        properties: { limit: { type: ['integer', 'null'], description: "Bo'lmasa null (standart 20, maksimal 50)" } },
+        required: ['limit'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'get_debtors_summary',
       description:
         "Nasiya (tovarni qarzga olgan) mijozlar haqida: jami qarzdorlar soni, umumiy joriy qarz qoldig'i, hozir ENG KO'P QARZI bor mijozlar, va TARIXAN ENG KO'P NASIYAGA SAVDO QILINGAN (jami qancha summaga qarzga tovar olgan, hozirgi qoldig'idan qat'iy nazar) mijozlar ro'yxati.",
@@ -308,6 +353,54 @@ async function executeTool(name, args, marketId) {
         // a high count here means the real profit is lower than reported.
         productsWithoutCostPrice,
       };
+    }
+
+    case 'get_payment_breakdown': {
+      const match = { market: marketId, status: 'completed', completedAt: dateRangeMatch(args) };
+      const sales = await Sale.find(match).select('total paymentMethod paymentBreakdown');
+      const totals = { cash: 0, card: 0, online: 0, nasiya: 0 };
+      for (const s of sales) {
+        if (s.paymentMethod === 'mixed') {
+          for (const b of s.paymentBreakdown || []) totals[b.method] += b.amount;
+        } else {
+          totals[s.paymentMethod] += s.total;
+        }
+      }
+      return { salesCount: sales.length, breakdown: totals };
+    }
+
+    case 'get_returns_summary': {
+      const match = {
+        market: marketId,
+        status: 'completed',
+        completedAt: dateRangeMatch(args),
+        returnedTotal: { $gt: 0 },
+      };
+      const rows = await Sale.find(match).select('returnedTotal');
+      const totalReturnedAmount = rows.reduce((sum, s) => sum + s.returnedTotal, 0);
+      return { returnsCount: rows.length, totalReturnedAmount };
+    }
+
+    case 'get_low_margin_products': {
+      const limit = Math.min(Number(args.limit) || 20, 50);
+      const products = await Product.find({
+        market: marketId,
+        active: true,
+        costPrice: { $ne: null, $exists: true },
+      }).select('name price costPrice stock unit');
+      const rows = products
+        .filter((p) => p.price <= p.costPrice)
+        .map((p) => ({
+          name: p.name,
+          price: p.price,
+          costPrice: p.costPrice,
+          lossPerUnit: p.costPrice - p.price,
+          stock: p.stock,
+          unit: p.unit,
+        }))
+        .sort((a, b) => b.lossPerUnit - a.lossPerUnit)
+        .slice(0, limit);
+      return { products: rows };
     }
 
     case 'get_debtors_summary': {
